@@ -42,6 +42,11 @@ const GOAL_PROMPT = {
   lighter: 'a lighter version — less oil, butter and sugar, and say what changes in taste',
   veg: 'a vegetarian version — give a real protein swap, not just the meat removed'
 };
+/**
+ * Localized label for a dish-copy goal id; unknown ids fall back to 'faithful'.
+ * @param {string} id - GOALS id ('faithful'|'weeknight'|'lighter'|'veg')
+ * @returns {string}
+ */
 const goalLabel = (id) => t('goal.' + (id || 'faithful'));
 
 const DIETS = [
@@ -58,6 +63,11 @@ const DIETS = [
   { id:'pork' },
   { id:'alcohol' }
 ];
+/**
+ * Localized label for a table-needs diet id.
+ * @param {string} id - DIETS id
+ * @returns {string}
+ */
 const dietLabel = (id) => t('diet.' + (id || ''));
 
 // Per-mode UI strings resolved through i18n at render time.
@@ -91,6 +101,12 @@ const MODES = {
     step3: ['mode.menu.step3t','mode.menu.step3d']
   }
 };
+/**
+ * Resolve a MODES i18n key for the given mode to a localized string.
+ * @param {string} mode - 'dish' | 'menu'
+ * @param {string} key - MODES field name (e.g. 'run', 'tabA', 'chips')
+ * @returns {string}
+ */
 const modeStr = (mode, key) => t(MODES[mode][key]);
 
 const DIET_FLAGS = [
@@ -106,6 +122,11 @@ const DIET_FLAGS = [
   { code:'K' },
   { code:'?' }
 ];
+/**
+ * Localized label for a diet-flag code; a bare '?' maps to the 'unsure' key.
+ * @param {string} code - flag code (V, VE, GF, DF, N, SH, E, SO, H, K, ?)
+ * @returns {string}
+ */
 const flagLabel = (code) => t('dietflag.' + (code === '?' ? 'q' : code));
 
 const DEFAULT_CFG = { baseUrl:'', apiKey:'', model:'', temperature:0.5, vision:true };
@@ -134,6 +155,11 @@ const S = {
 const $ = (sel, root) => (root || document).querySelector(sel);
 const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
 
+/**
+ * HTML-escape a value for safe interpolation into markup.
+ * @param {*} s - value to escape (null/undefined become empty string)
+ * @returns {string} escaped HTML-safe string
+ */
 function esc(s){
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => (
     { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]
@@ -143,6 +169,10 @@ function esc(s){
 /* ------------------------------------------------------------------ *
  * Persistence
  * ------------------------------------------------------------------ */
+/**
+ * Persist the app state (config, mode, photo, results) to localStorage.
+ * @returns {void} Side effect: writes LS_KEY; silently ignores quota errors.
+ */
 function save(){
   try {
     localStorage.setItem(LS_KEY, JSON.stringify({
@@ -154,6 +184,11 @@ function save(){
   } catch(err) { /* quota — keep working in memory */ }
 }
 
+/**
+ * Restore state from localStorage, re-validating every field —
+ * stored JSON can be stale, hand-edited, or from an older shape.
+ * @returns {void} Mutates S in place; silently returns on bad data.
+ */
 function load(){
   let raw = null;
   try { raw = localStorage.getItem(LS_KEY); } catch(err) { return; }
@@ -177,14 +212,22 @@ function load(){
   S.ask = Array.isArray(d.ask) ? d.ask.filter(m => m && (m.role === 'user' || m.role === 'bot')).map(m => ({ role:m.role, text:String(m.text || '') })) : [];
 }
 
-// Servings feed recipe scaling — clamp to a sane range.
+/**
+ * Clamp a servings count to the sane 1–12 range used for recipe scaling.
+ * @param {number} n - raw servings value
+ * @returns {number} integer in [1, 12]
+ */
 function clampServings(n){ return Math.max(1, Math.min(12, Math.round(n))); }
 
 /* ------------------------------------------------------------------ *
  * Endpoint + chat
  * ------------------------------------------------------------------ */
-// Accepts a bare host, host + /vN, or a full /chat/completions URL and
-// normalizes to the OpenAI chat-completions endpoint.
+/**
+ * Normalize a user-pasted base URL into a .../chat/completions endpoint.
+ * Accepts a bare host, host + /vN, or a full /chat/completions URL.
+ * @param {string} raw - configured baseUrl
+ * @returns {string} absolute completions URL, or '' for empty input
+ */
 function resolveEndpoint(raw){
   let u = String(raw || '').trim().replace(/\s+/g, '');
   if(!u) return '';
@@ -193,21 +236,44 @@ function resolveEndpoint(raw){
   if(/\/v\d+[a-z0-9]*$/i.test(u)) return u + '/chat/completions';
   return u + '/v1/chat/completions';
 }
+/**
+ * Build request headers: JSON content type plus Bearer auth when a key is set.
+ * @param {object} cfg - settings record ({apiKey, ...})
+ * @returns {object} headers map for fetch()
+ */
 function authHeaders(cfg){
   const h = { 'Content-Type':'application/json' };
   if(cfg.apiKey && cfg.apiKey.trim()) h.Authorization = 'Bearer ' + cfg.apiKey.trim();
   return h;
 }
-// TypeError from fetch almost always means DNS/CORS/offline — surface a
-// friendlier message than the raw "Failed to fetch".
+/**
+ * Map a fetch/chat error to a localized user-facing message.
+ * AbortError means the user stopped the run; err.status passes through;
+ * TypeError almost always means DNS/CORS/offline.
+ * @param {*} err - thrown error (may carry .status)
+ * @returns {string} localized message
+ */
 function describeFetchError(err){
   if(err && err.name === 'AbortError') return t('err.cancelled');
   if(err && err.status) return err.message;
   if(err instanceof TypeError) return t('err.unreachable');
   return (err && err.message) || t('err.generic');
 }
+/**
+ * Whether an endpoint and model are both configured.
+ * @returns {boolean}
+ */
 function aiReady(){ return !!(S.cfg.baseUrl && S.cfg.model); }
 
+/**
+ * POST a chat completion to the configured endpoint; streams by default.
+ * @param {Array} messages - OpenAI-style message list
+ * @param {object} [opts] - {cfg, maxTokens, stream, signal, onDelta};
+ *   onDelta receives the cumulative reply text on each chunk
+ * @returns {Promise<string>} full assistant reply text
+ * @throws {Error} localized errors for missing endpoint/model, HTTP failure,
+ *   non-JSON response, or empty reply; AbortError propagates as-is
+ */
 async function chat(messages, opts){
   opts = opts || {};
   const cfg = opts.cfg || S.cfg;
@@ -455,9 +521,20 @@ const ASK_SYSTEM = [
 /* ------------------------------------------------------------------ *
  * Message builders — English scaffolding (prompt-side), localized needs
  * ------------------------------------------------------------------ */
+/**
+ * Build the OpenAI vision image part for the stored photo data URL.
+ * @returns {object} image_url content part
+ */
 function photoPart(){
   return { type:'image_url', image_url:{ url:S.photo } };
 }
+/**
+ * Build a user message carrying S.photo. When vision is disabled in
+ * settings the image is omitted and a note tells the model to work
+ * from text only instead of pretending to see it.
+ * @param {string} text - prompt text
+ * @returns {object} OpenAI-style user message
+ */
 function withPhoto(text){
   if(!S.photo) return { role:'user', content:text };
   // Vision disabled: send text only but tell the model the photo exists so
@@ -465,6 +542,11 @@ function withPhoto(text){
   if(S.cfg.vision === false) return { role:'user', content:text + '\n\n(Image sending is off in settings, so work from the text only and say what you would need to see.)' };
   return { role:'user', content:[{ type:'text', text:text }, photoPart()] };
 }
+/**
+ * Build the stage-A user prompt: place/cuisine, requested style or table
+ * needs, servings/pantry gaps, plus the analysis instruction.
+ * @returns {string} prompt text (English scaffolding)
+ */
 function primaryUserText(){
   const place = S.place.trim() || 'not given';
   if(S.mode === 'dish'){
@@ -485,11 +567,21 @@ function primaryUserText(){
     'Decode this menu: every dish in plain English, heat levels, and diet/allergen flags.'
   ].join('\n');
 }
+/**
+ * Flatten the selected diet labels plus the free-text note into one
+ * comma-separated needs line for prompts; defaults to a catch-all line.
+ * @returns {string}
+ */
 function needsText(){
   const picked = S.diets.map(id => dietLabel(id)).filter(Boolean);
   if(S.dietNote.trim()) picked.push(S.dietNote.trim());
   return picked.length ? picked.join(', ') : 'no specific restrictions — still flag the common allergens';
 }
+/**
+ * Assemble the prior analysis, recipe/diet-check and needs into a context
+ * block for follow-up questions.
+ * @returns {string} multi-section context text
+ */
 function contextText(){
   const parts = [];
   if(S.mode === 'dish'){
@@ -504,12 +596,21 @@ function contextText(){
   if(S.place.trim()) parts.push('PLACE: ' + S.place.trim());
   return parts.join('\n\n');
 }
+/**
+ * Stage-A message list: mode system prompt + photo-bearing user text.
+ * @returns {Array} OpenAI-style messages
+ */
 function primaryMessages(){
   return [
     { role:'system', content: S.mode === 'dish' ? DISH_SYSTEM : MENU_SYSTEM },
     withPhoto(primaryUserText())
   ];
 }
+/**
+ * Stage-B message list (text only, no second image upload): recipe from
+ * the dish breakdown, or the diet check from the decoded menu.
+ * @returns {Array} OpenAI-style messages
+ */
 function secondaryMessages(){
   if(S.mode === 'dish'){
     return [
@@ -522,6 +623,11 @@ function secondaryMessages(){
     { role:'user', content:'TABLE NEEDS: ' + needsText() + '\n\nDECODED MENU:\n' + S.a.trim() + '\n\nCheck this menu against those needs.' }
   ];
 }
+/**
+ * Build the Q&A message list: ask system prompt, prior context, then the
+ * conversation history mapped to OpenAI roles ('bot' → 'assistant').
+ * @returns {Array} OpenAI-style messages
+ */
 function askMessages(){
   const msgs = [
     { role:'system', content: ASK_SYSTEM },
@@ -537,6 +643,13 @@ function askMessages(){
 /* ------------------------------------------------------------------ *
  * Markdown-lite
  * ------------------------------------------------------------------ */
+/**
+ * Render one diet-flag badge span; a trailing '?' gets 'unsure' styling
+ * and a confirm-with-kitchen title.
+ * @param {string} code - flag code, optionally suffixed with '?'
+ * @param {boolean} [withLabel] - append the localized label inside <em>
+ * @returns {string} HTML span
+ */
 function flagBadge(code, withLabel){
   const unsure = code.charAt(code.length - 1) === '?';
   const base = unsure ? code.slice(0, -1) : code;
@@ -546,12 +659,21 @@ function flagBadge(code, withLabel){
     (withLabel ? '<em>' + esc(label) + '</em>' : '') + '</span>';
 }
 
+/**
+ * Render the full legend strip of all DIET_FLAGS as labeled badges.
+ * @returns {string} HTML badges container
+ */
 function flagBadges(){
   return '<span class="dietBadges">' + DIET_FLAGS.map(f => flagBadge(f.code, true)).join('') + '</span>';
 }
 
-// Post-process rendered HTML: models emit flags as bare letters ("V, GF,
-// ?") — swap them for badge spans. Runs after esc() so it's display-only.
+/**
+ * Post-process escaped HTML: models emit flags as bare letters ("V, GF,
+ * ?") after a "Flags:" lead-in — swap them for badge spans.
+ * Display-only; runs after esc() so no re-escaping is needed.
+ * @param {string} html - already-escaped HTML fragment
+ * @returns {string} HTML with flag codes replaced by badge spans
+ */
 function flagify(html){
   return html.replace(/(<strong>Flags?:?<\/strong>|Flags?:)\s*([^<]+)/gi, (whole, lead, vals) => {
     const stop = vals.search(/[.!](?=\s|$)/);
@@ -565,8 +687,12 @@ function flagify(html){
   });
 }
 
-// Models emit "Dish Name (Dish Name)" when told to keep original words —
-// collapse the parenthetical when it normalizes to the same name.
+/**
+ * Collapse "Name (Name)" parentheticals the model emits when told to keep
+ * original words — dropped only when both sides normalize identically.
+ * @param {string} s - text to clean
+ * @returns {string}
+ */
 function dedupeName(s){
   const norm = t => t.toLowerCase().replace(/[^a-z0-9]/g, '');
   return String(s).replace(/([A-Za-z\u00C0-\u024F'’.\-][A-Za-z\u00C0-\u024F'’.\- ]{1,59}?)\s*\(([^()]{1,60})\)/g, (m, name, inside) => {
@@ -575,6 +701,12 @@ function dedupeName(s){
   });
 }
 
+/**
+ * Apply inline markdown (backticks, bold, italic) to one line of text.
+ * Escapes first, dedupes names, then swaps flag codes for badges.
+ * @param {string} s - raw line text
+ * @returns {string} HTML fragment
+ */
 function inlineMd(s){
   return flagify(esc(dedupeName(s))
     .replace(/`([^`]+)`/g, '<code>$1</code>')
@@ -582,6 +714,12 @@ function inlineMd(s){
     .replace(/(^|[\s(])\*([^*\n]+)\*/g, '$1<em>$2</em>'));
 }
 
+/**
+ * Minimal markdown → HTML: h1–h4 headings, ul/ol lists, paragraphs with
+ * <br> line breaks. Inline formatting goes through inlineMd().
+ * @param {string} text - raw model markdown
+ * @returns {string} HTML fragment ('' for empty input)
+ */
 function mdToHtml(text){
   const src = String(text || '').replace(/\r/g, '').trim();
   if(!src) return '';
@@ -590,11 +728,13 @@ function mdToHtml(text){
   let para = [];
   let list = null;
 
+  /** Flush accumulated paragraph lines into a single <p> block. */
   const flushPara = () => {
     if(!para.length) return;
     out.push('<p>' + para.map(inlineMd).join('<br>') + '</p>');
     para = [];
   };
+  /** Flush accumulated list items into a <ul> or <ol> block. */
   const flushList = () => {
     if(!list) return;
     out.push('<' + list.type + '>' + list.items.map(i => '<li>' + inlineMd(i) + '</li>').join('') + '</' + list.type + '>');
@@ -640,6 +780,11 @@ function mdToHtml(text){
 /* ------------------------------------------------------------------ *
  * Images
  * ------------------------------------------------------------------ */
+/**
+ * Load an image URL into an <img>, resolving with the element.
+ * @param {string} src - image URL or data URL
+ * @returns {Promise<HTMLImageElement>} rejects with a localized error
+ */
 function loadImage(src){
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -649,8 +794,12 @@ function loadImage(src){
   });
 }
 
-// Downscale to <=1280px JPEG q0.84 data URL — small enough for
-// localStorage and for vision-API payload limits.
+/**
+ * Downscale an image File to a <=1280px JPEG q0.84 data URL — small enough
+ * for localStorage and for vision-API payload limits.
+ * @param {File} file - picked image file
+ * @returns {Promise<string>} JPEG data URL
+ */
 async function fileToDataUrl(file){
   const obj = URL.createObjectURL(file);
   try {
@@ -674,6 +823,12 @@ async function fileToDataUrl(file){
   }
 }
 
+/**
+ * Validate an image File, convert it to a data URL, store it in S.photo,
+ * re-render the shot area and persist. Non-images are ignored; failures toast.
+ * @param {File} file - picked file
+ * @returns {Promise<void>}
+ */
 async function setPhotoFromFile(file){
   if(!file || !file.type || file.type.indexOf('image/') !== 0) return;
   try {
@@ -689,6 +844,11 @@ async function setPhotoFromFile(file){
  * Toasts + lightbox
  * ------------------------------------------------------------------ */
 let toastTimer = 0;
+/**
+ * Show a transient status toast for ~3s, replacing any existing one.
+ * @param {string} msg - message text
+ * @returns {void} Side effect: appends/removes .toast element.
+ */
 function toast(msg){
   const old = $('.toast');
   if(old) old.remove();
@@ -700,11 +860,20 @@ function toast(msg){
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.remove(), 3000);
 }
+/**
+ * Show the lightbox overlay with the given image.
+ * @param {string} url - image URL/data URL
+ * @returns {void}
+ */
 function openLightbox(url){
   if(!url) return;
   $('#lightboxImg').src = url;
   $('#lightbox').hidden = false;
 }
+/**
+ * Hide the lightbox and clear its image src.
+ * @returns {void}
+ */
 function closeLightbox(){
   $('#lightbox').hidden = true;
   $('#lightboxImg').removeAttribute('src');
@@ -713,6 +882,11 @@ function closeLightbox(){
 /* ------------------------------------------------------------------ *
  * Rendering — setup
  * ------------------------------------------------------------------ */
+/**
+ * Apply the current theme: data-theme attribute, theme-color meta, and the
+ * toggle button's localized aria-label/title.
+ * @returns {void}
+ */
 function applyTheme(){
   document.documentElement.setAttribute('data-theme', S.theme);
   const meta = document.querySelector('meta[name="theme-color"]');
@@ -722,6 +896,11 @@ function applyTheme(){
   if(tb) tb.setAttribute('title', t(S.theme === 'dark' ? 'theme.toLight' : 'theme.toDark'));
 }
 
+/**
+ * Update the header status pill: model label (or missing endpoint/model
+ * hints), keyed styling, and visibility of settings/connect buttons.
+ * @returns {void}
+ */
 function paintStatus(){
   const pill = $('#statusPill');
   const keyed = !!(S.cfg.apiKey || '').trim();
@@ -735,6 +914,11 @@ function paintStatus(){
   const cb = $('#connectBtn'); if(cb) cb.hidden = ready;
 }
 
+/**
+ * Repaint mode-dependent setup controls: segment selection, intro text,
+ * place field, run button, step cards; then refreshes sub-renderers.
+ * @returns {void}
+ */
 function renderMode(){
   const m = MODES[S.mode];
   $$('.seg [data-mode]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.mode === S.mode)));
@@ -757,12 +941,20 @@ function renderMode(){
   renderTabs();
 }
 
+/**
+ * Rebuild the goal chips with aria-pressed for the selected goal.
+ * @returns {void}
+ */
 function renderGoals(){
   $('#goalChips').innerHTML = GOALS.map(g => (
     '<button type="button" class="chip" data-goal="' + g.id + '" aria-pressed="' + (S.goal === g.id) + '">' + esc(goalLabel(g.id)) + '</button>'
   )).join('');
 }
 
+/**
+ * Rebuild the diet chips with a ✓ marker and aria-pressed for selected ids.
+ * @returns {void}
+ */
 function renderDiets(){
   $('#dietChips').innerHTML = DIETS.map(d => {
     const on = S.diets.indexOf(d.id) >= 0;
@@ -771,10 +963,19 @@ function renderDiets(){
   }).join('');
 }
 
+/**
+ * Update the servings count display.
+ * @returns {void}
+ */
 function renderServings(){
   $('#servVal').textContent = String(S.servings);
 }
 
+/**
+ * Toggle the empty/full shot states and set the preview img src plus the
+ * zoom data attribute used by the lightbox.
+ * @returns {void}
+ */
 function renderPhoto(){
   const has = !!S.photo;
   $('#shotEmpty').hidden = has;
@@ -785,6 +986,10 @@ function renderPhoto(){
   }
 }
 
+/**
+ * Full setup-view repaint: status, mode controls, photo, and input values.
+ * @returns {void}
+ */
 function renderSetup(){
   paintStatus();
   renderMode();
@@ -797,8 +1002,17 @@ function renderSetup(){
 /* ------------------------------------------------------------------ *
  * Rendering — result
  * ------------------------------------------------------------------ */
+/**
+ * Animated "Thinking" placeholder markup shown while a stage streams.
+ * @returns {string} HTML fragment
+ */
 const thinkingHtml = () => '<div class="thinking" role="status"><span>' + esc(t('thinking')) + '</span><i aria-hidden="true"></i><i aria-hidden="true"></i><i aria-hidden="true"></i></div>';
 
+/**
+ * Repaint result tabs: labels, the flag-badge legend in menu mode, ask
+ * placeholder, aria-selected state, and busy dots on streaming tabs.
+ * @returns {void}
+ */
 function renderTabs(){
   const m = MODES[S.mode];
   $('#tabA').textContent = t(m.tabA);
@@ -814,6 +1028,11 @@ function renderTabs(){
   $$('#tabs [data-tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === S.tab)));
 }
 
+/**
+ * Build the summary line under the result title: goal·servings·pantry swaps
+ * for dish mode, or the needs list / allergen fallback for menu mode.
+ * @returns {string}
+ */
 function metaText(){
   if(S.mode === 'dish'){
     const g = goalLabel(S.goal);
@@ -824,6 +1043,11 @@ function metaText(){
   return picked.length ? picked.join(' · ') : t('res.allergensFlagged');
 }
 
+/**
+ * Repaint the whole result view: thumb, title, meta, tabs, panes, copy
+ * buttons, bodies, Q&A log and error bar.
+ * @returns {void}
+ */
 function renderResult(){
   $('#resThumb').src = S.photo || '';
   $('#resTitle').textContent = S.title || t(S.mode === 'dish' ? 'res.yourDish' : 'res.thisMenu');
@@ -844,16 +1068,32 @@ function renderResult(){
   renderError();
 }
 
+/**
+ * Drop a leading h1/h2 heading line from model output — it becomes the
+ * page title via splitTitle instead of body text.
+ * @param {string} t - markdown text (param shadows the i18n import)
+ * @returns {string}
+ */
 function stripHeading(t){
   return String(t || '').replace(/^\s*#{1,2}\s+[^\n]*\n+/, '');
 }
 
+/**
+ * Render the stage-A markdown (analysis or decoded menu) into #bodyA,
+ * or the thinking placeholder while streaming.
+ * @returns {void}
+ */
 function paintBodyA(){
   const el = $('#bodyA');
   const text = stripHeading(S.a);
   el.innerHTML = text.trim() ? mdToHtml(text) : (S.busy === 'a' ? thinkingHtml() : '');
 }
 
+/**
+ * Render the stage-B markdown (recipe or diet check) into #bodyB; shows
+ * the thinking placeholder while streaming or a pending hint when empty.
+ * @returns {void}
+ */
 function paintBodyB(){
   const el = $('#bodyB');
   const text = stripHeading(S.b);
@@ -862,6 +1102,11 @@ function paintBodyB(){
     : (S.busy === 'b' ? thinkingHtml() : '<p class="meta" style="margin:0">' + esc(t(S.mode === 'dish' ? 'res.pendingRecipe' : 'res.pendingCheck')) + '</p>');
 }
 
+/**
+ * Render the Q&A log — user messages escaped, bot messages as markdown —
+ * plus suggestion chips; inputs are disabled while a run is busy.
+ * @returns {void}
+ */
 function renderAsk(){
   const log = $('#askLog');
   log.innerHTML = S.ask.map(m => {
@@ -879,6 +1124,10 @@ function renderAsk(){
   $('#askInput').disabled = !!S.busy;
 }
 
+/**
+ * Show or hide the error bar depending on S.error.
+ * @returns {void}
+ */
 function renderError(){
   const bar = $('#errBar');
   if(!S.error){ bar.hidden = true; return; }
@@ -886,8 +1135,13 @@ function renderError(){
   bar.hidden = false;
 }
 
-/* targeted streaming paint */
+/* targeted streaming paint — rAF-throttled so onDelta can fire per chunk */
 let paintRaf = 0;
+/**
+ * Schedule a single requestAnimationFrame repaint of whichever pane is
+ * currently streaming (a, b or ask); collapses bursts of onDelta calls.
+ * @returns {void}
+ */
 function schedulePaint(){
   if(paintRaf) return;
   paintRaf = requestAnimationFrame(() => {
@@ -899,6 +1153,12 @@ function schedulePaint(){
   });
 }
 
+/**
+ * Switch the visible result tab; 'ask' is blocked until stage A produced
+ * an analysis. Focuses the ask input and scrolls to top.
+ * @param {string} tab - 'a' | 'b' | 'ask'
+ * @returns {void}
+ */
 function setTab(tab){
   if(tab === 'ask' && !S.a.trim()) return;
   S.tab = tab;
@@ -910,6 +1170,12 @@ function setTab(tab){
   window.scrollTo({ top:0, behavior:'smooth' });
 }
 
+/**
+ * Toggle between the setup and result views; leaving result re-renders
+ * the setup form.
+ * @param {string} which - 'setup' | 'result'
+ * @returns {void}
+ */
 function showView(which){
   const result = which === 'result';
   $('#setupView').hidden = result;
@@ -921,6 +1187,12 @@ function showView(which){
 /* ------------------------------------------------------------------ *
  * Title split
  * ------------------------------------------------------------------ */
+/**
+ * Extract a leading markdown heading (or short first line) as the result
+ * title; the remainder becomes the body. Falls back to no title.
+ * @param {string} raw - raw model reply
+ * @returns {{title:string, body:string}}
+ */
 function splitTitle(raw){
   const text = String(raw || '').replace(/\r/g, '').trim();
   const m = text.match(/^#{1,2}\s+([^\n]+)\n+/);
@@ -937,10 +1209,19 @@ function splitTitle(raw){
 /* ------------------------------------------------------------------ *
  * Runs
  * ------------------------------------------------------------------ */
+/**
+ * Reset all result fields (title, analyses, Q&A, error) and the tab.
+ * @returns {void}
+ */
 function clearResult(){
   S.title = ''; S.a = ''; S.b = ''; S.ask = []; S.error = ''; S.errorAt = ''; S.tab = 'a';
 }
 
+/**
+ * Entry point for a full run: validates photo + AI config, clears prior
+ * results, shows the result view and starts stage A.
+ * @returns {Promise<void>}
+ */
 async function runAll(){
   if(S.busy) return;
   if(!S.photo){ toast(t('toast.addPhoto')); return; }
@@ -952,8 +1233,11 @@ async function runAll(){
   await runPrimary();
 }
 
-// Two-stage pipeline: stage A identifies/decodes the photo, then stage B
-// builds on A's text (no second image upload) for the recipe or diet check.
+/**
+ * Stage A: stream the photo analysis (dish breakdown or menu decode) into
+ * S.a, then automatically chain into stage B. Errors tag errorAt='a'.
+ * @returns {Promise<void>}
+ */
 async function runPrimary(){
   S.busy = 'a';
   S.tab = 'a';
@@ -989,6 +1273,11 @@ async function runPrimary(){
   }
 }
 
+/**
+ * Stage B: stream the copycat recipe (dish) or diet check (menu) into S.b
+ * using only stage-A text — no second image upload. Errors tag errorAt='b'.
+ * @returns {Promise<void>}
+ */
 async function runSecondary(){
   if(!S.a.trim() || S.busy) return;
   S.busy = 'b';
@@ -1023,6 +1312,13 @@ async function runSecondary(){
   }
 }
 
+/**
+ * Ask a follow-up question about the current analysis: appends user +
+ * placeholder bot messages, streams the answer into the last bot message.
+ * The empty placeholder is popped on failure; errors tag errorAt='ask'.
+ * @param {string} text - user question
+ * @returns {Promise<void>}
+ */
 async function ask(text){
   const q = String(text || '').trim();
   if(!q || S.busy) return;
@@ -1066,6 +1362,10 @@ async function ask(text){
   }
 }
 
+/**
+ * Re-run the most recent user question after trimming trailing bot turns.
+ * @returns {boolean} false when there is no user question to retry
+ */
 function retryAsk(){
   const lastUser = S.ask.slice().reverse().find(m => m.role === 'user');
   if(!lastUser) return false;
@@ -1078,6 +1378,11 @@ function retryAsk(){
   return true;
 }
 
+/**
+ * Re-run whichever stage failed (ask question, stage A via runAll, or
+ * stage B); clears a stale error when everything already succeeded.
+ * @returns {void}
+ */
 function retry(){
   if(S.busy) return;
   if(S.errorAt === 'ask' && retryAsk()) return;
@@ -1088,6 +1393,10 @@ function retry(){
   renderError();
 }
 
+/**
+ * Start over: clear results and the photo, persist, and return to setup.
+ * @returns {void}
+ */
 function newDish(){
   clearResult();
   S.photo = '';
@@ -1101,6 +1410,11 @@ function newDish(){
 /* ------------------------------------------------------------------ *
  * Settings
  * ------------------------------------------------------------------ */
+/**
+ * Populate the settings form from S.cfg, reset test/model-chip state and
+ * show the sheet; focuses the URL field.
+ * @returns {void}
+ */
 function openSettings(){
   $('#cfgUrl').value = S.cfg.baseUrl || '';
   $('#cfgKey').value = S.cfg.apiKey || '';
@@ -1117,14 +1431,27 @@ function openSettings(){
   $('#settingsSheet').hidden = false;
   setTimeout(() => $('#cfgUrl').focus(), 60);
 }
+/**
+ * Hide the settings sheet and re-apply the theme.
+ * @returns {void}
+ */
 function closeSettings(){
   $('#settingsSheet').hidden = true;
   applyTheme();
 }
+/**
+ * Show the normalized endpoint preview under the base-URL field.
+ * @returns {void}
+ */
 function updateResolved(){
   const raw = $('#cfgUrl').value.trim();
   $('#cfgResolved').textContent = raw ? resolveEndpoint(raw) : '—';
 }
+/**
+ * Read the settings form into a cfg object; bare hostnames get https://
+ * prepended so users can paste "host/v1" directly.
+ * @returns {object} {baseUrl, apiKey, model, temperature, vision}
+ */
 function readSettingsForm(){
   let url = $('#cfgUrl').value.trim();
   // Bare hostnames get https:// so users can paste "host/v1" directly.
@@ -1137,11 +1464,21 @@ function readSettingsForm(){
     vision: $('#cfgVision').checked
   };
 }
+/**
+ * Set the test-connection result line with ok/bad styling.
+ * @param {string} msg - message text
+ * @param {string} [kind] - 'ok' | 'bad' | '' for neutral
+ * @returns {void}
+ */
 function setTest(msg, kind){
   const el = $('#testResult');
   el.textContent = msg;
   el.className = 'testResult' + (kind ? ' ' + kind : '');
 }
+/**
+ * Ping the configured endpoint with a one-word prompt and show the result.
+ * @returns {Promise<void>}
+ */
 async function testConnection(){
   const cfg = readSettingsForm();
   if(!cfg.baseUrl || !cfg.model){ setTest(t('settings.testNeedBoth'), 'bad'); return; }
@@ -1153,6 +1490,10 @@ async function testConnection(){
     setTest(describeFetchError(err), 'bad');
   }
 }
+/**
+ * GET the provider's /models list and render tappable model-id chips.
+ * @returns {Promise<void>}
+ */
 async function fetchModels(){
   const cfg = readSettingsForm();
   if(!cfg.baseUrl){ setTest(t('settings.needUrl'), 'bad'); return; }
@@ -1179,11 +1520,22 @@ async function fetchModels(){
 /* ------------------------------------------------------------------ *
  * Wiring
  * ------------------------------------------------------------------ */
+/**
+ * Autosize a textarea to its content, capped at 130px.
+ * @param {HTMLTextAreaElement} el
+ * @returns {void}
+ */
 function grow(el){
   el.style.height = 'auto';
   el.style.height = Math.min(130, el.scrollHeight) + 'px';
 }
 
+/**
+ * Attach every event listener: mode/goal/diet/servings controls, photo
+ * inputs, result tabs, Q&A, header, settings sheet, language dropdown,
+ * share and contact dialog.
+ * @returns {void}
+ */
 function wire(){
   /* mode toggle */
   $('#setupView').addEventListener('click', (e) => {
@@ -1311,6 +1663,7 @@ function wire(){
     const langFull = langBtn.querySelector('.lang-full');
     const langCode = langBtn.querySelector('.lang-code');
     const curFile = location.pathname.split('/').pop() || 'index.html';
+    /** Highlight the language matching the current page file. */
     const markLang = () => {
       langItems.forEach(li => {
         const on = li.dataset.value === curFile;
@@ -1318,6 +1671,7 @@ function wire(){
         if (on) { langFull.textContent = li.dataset.full; langCode.textContent = li.dataset.code; }
       });
     };
+    /** Close the language dropdown and reset aria-expanded. */
     const closeLang = () => { langMenu.hidden = true; langBtn.setAttribute('aria-expanded', 'false'); };
     markLang();
     langBtn.addEventListener('click', e => {
@@ -1332,6 +1686,7 @@ function wire(){
   }
 
   /* ---------- Share ---------- */
+  /** Share the page via navigator.share, falling back to clipboard copy. */
   async function sharePage(){
     const data = { title: document.title, url: location.href };
     try {
@@ -1353,6 +1708,7 @@ function wire(){
   const contactStatus = document.getElementById('contactStatus');
   const cfSend = document.getElementById('cfSend');
 
+  /** Hide the contact sheet. */
   function closeContact(){ if (contactSheet) contactSheet.hidden = true; }
   document.querySelectorAll('[data-contact-open]').forEach(btn => btn.addEventListener('click', () => {
     if (!contactSheet) return;
@@ -1367,6 +1723,7 @@ function wire(){
   if (contactForm) contactForm.addEventListener('submit', async ev => {
     ev.preventDefault();
     if (cfSend.disabled) return;
+    /** Show a contact-form status message with ok/err styling. */
     const status = (msg, ok) => {
       contactStatus.hidden = false;
       contactStatus.textContent = msg;
@@ -1443,6 +1800,11 @@ function wire(){
   });
 }
 
+/**
+ * Copy text to the clipboard with toast feedback; warns when empty.
+ * @param {string} text
+ * @returns {void}
+ */
 function copyText(text){
   const tx = String(text || '').trim();
   if(!tx){ toast(t('toast.nothingToCopy')); return; }
