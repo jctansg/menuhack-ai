@@ -4,7 +4,7 @@
 // Note: AI features still need a reachable endpoint — only same-origin
 // files are cached; user-configured API calls are never intercepted.
 
-const CACHE = 'menuhack-ai-v1';
+const CACHE = 'menuhack-ai-v2';
 
 // Origins we treat as immutable CDN assets (versioned URLs, safe to cache
 // aggressively). This app loads no third-party assets, so the list is empty.

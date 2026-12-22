@@ -21,7 +21,13 @@
 //   data-i18n / data-i18n-html / data-i18n-attr="attr:key;attr2:key2"
 //                             — static markup translated by applyStaticI18n()
 
-const LANG = (document.documentElement.lang || 'en').slice(0, 2).toLowerCase();
+function detectLang() {
+  if (typeof document === 'undefined') return 'en';
+  const code = document.documentElement.dataset.lang || (document.documentElement.lang || 'en').slice(0, 2);
+  return String(code).toLowerCase();
+}
+
+const LANG = detectLang();
 
 const STR = {
   en: {
@@ -2365,6 +2371,23 @@ const STR = {
 
 // Active dictionary for the page's <html lang>; per-key English fallback in t().
 const dict = STR[LANG] || STR.en;
+
+/**
+ * Translate a dictionary key for an explicit language.
+ * @param {string} lang - language code (en, zh, hi, es, fr, id, pt, ru, ar, ja, ko, vn)
+ * @param {string} key - dictionary key (e.g. 'nav.share')
+ * @param {object} [vars] - optional {name} placeholder substitutions
+ * @returns {string} translated string; falls back to English, then the key itself
+ */
+export function translate(lang, key, vars) {
+  const dict = STR[lang] || STR.en;
+  let s = dict[key] !== undefined ? dict[key] : STR.en[key];
+  if (s === undefined) s = key;
+  if (vars) {
+    for (const k in vars) s = s.split('{' + k + '}').join(String(vars[k]));
+  }
+  return s;
+}
 
 /**
  * Translate a dictionary key for the page's language.

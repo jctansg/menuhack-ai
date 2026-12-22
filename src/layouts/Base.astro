@@ -1,0 +1,73 @@
+---
+import '../styles/global.css';
+import { buildSeo } from '../lib/seo.js';
+
+const { lang = 'en' } = Astro.props;
+const seo = buildSeo(lang);
+const base = import.meta.env.BASE_URL.replace(/\/+$/, '') + '/';
+const jsonLd = JSON.stringify(seo.jsonLd).replace(/</g, '\\u003c');
+const FAVICON_DATA = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%231f5138'/%3E%3Cpath d='M7 19a9 9 0 0 1 18 0' fill='none' stroke='%23f4efe4' stroke-width='2.2' stroke-linecap='round'/%3E%3Ccircle cx='16' cy='19' r='2.4' fill='%23e0b25c'/%3E%3Cline x1='16' y1='21.4' x2='16' y2='24' stroke='%23f4efe4' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E";
+---
+
+<!doctype html>
+<html lang={seo.htmlLang} dir={seo.dir} data-lang={seo.lang}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <script is:inline>
+      /* Apply the saved theme before first paint to avoid a flash. */
+      try {
+        var saved = JSON.parse(localStorage.getItem('menuhack-ai') || 'null');
+        if (saved && saved.theme === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+      } catch (e) {}
+    </script>
+    <title>{seo.title}</title>
+    <meta name="description" content={seo.description} />
+    <meta name="keywords" content={seo.keywords} />
+    <meta name="author" content={seo.author} />
+    <meta name="robots" content={seo.robots} />
+    <meta name="theme-color" id="themeColor" content="#f4efe4" />
+    <meta name="color-scheme" content="light dark" />
+
+    <link rel="canonical" href={seo.canonical} />
+    {seo.alternates.map((alternate) => (
+      <link rel="alternate" hreflang={alternate.hreflang} href={alternate.href} />
+    ))}
+
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content={seo.canonical} />
+    <meta property="og:title" content={seo.title} />
+    <meta property="og:description" content={seo.ogDescription} />
+    <meta property="og:site_name" content={seo.siteName} />
+    <meta property="og:locale" content={seo.ogLocale} />
+    {seo.ogLocaleAlternates.map((locale) => (
+      <meta property="og:locale:alternate" content={locale} />
+    ))}
+    <meta property="og:image" content={seo.image.url} />
+    <meta property="og:image:width" content={String(seo.image.width)} />
+    <meta property="og:image:height" content={String(seo.image.height)} />
+    <meta property="og:image:type" content={seo.image.type} />
+    <meta property="og:image:alt" content={seo.image.alt} />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={seo.title} />
+    <meta name="twitter:description" content={seo.twitterDescription} />
+    <meta name="twitter:image" content={seo.image.url} />
+
+    <script type="application/ld+json" set:html={jsonLd} />
+
+    <link rel="icon" href={FAVICON_DATA} />
+    <link rel="icon" type="image/svg+xml" href={base + 'icon.svg'} />
+    <link rel="manifest" href={base + 'manifest.webmanifest'} />
+  </head>
+  <body>
+    <slot />
+    <script is:inline define:vars={{ base }}>
+      /* Offline support: register the service worker once the page has loaded. */
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register(base + 'sw.js').catch(() => {});
+        });
+      }
+    </script>
+  </body>
+</html>
